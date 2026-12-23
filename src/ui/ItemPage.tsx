@@ -1,21 +1,51 @@
-import { useState } from 'react';
-import { useProgress } from '../app/store';
-import { ITEM_BY_ID, KANJI, PHRASES, unitById } from '../content';
-import { dueIn } from '../domain/srs';
-import type { Grade } from '../domain/types';
-import { useAccess } from '../app/license';
-import { MoraStrip, Page, Rating, SayPanel, Speak } from './components';
-import { Locked } from './Pricing';
+import { useEffect, useState } from "react";
+import { useProgress } from "../app/store";
+import { href } from "../app/router";
+import { ITEMS, ITEM_BY_ID, KANJI, PHRASES, unitById } from "../content";
+import { MASTERY_LABELS } from "../domain/mastery";
+import { dueIn, strength } from "../domain/srs";
+import type { Grade } from "../domain/types";
+import { useAccess } from "../app/license";
+import { Link, MoraStrip, Page, Rating, SayPanel, Speak } from "./components";
+import { Locked } from "./Pricing";
 
 export function ItemPage({ id }: { id: string }) {
   const { data, review } = useProgress();
-  const [saved, setSaved] = useState('');
+  const [saved, setSaved] = useState("");
   const item = ITEM_BY_ID.get(id);
   const access = useAccess();
 
+  // Neighbours in the same deck, skipping anything this edition keeps locked.
+  const deck = ITEMS.filter(
+    (i) =>
+      i.kind === item?.kind &&
+      i.id[0] === item.id[0] &&
+      access.unitOpen(i.unit),
+  );
+  const at = deck.findIndex((i) => i.id === id);
+  const prevId = at > 0 ? deck[at - 1]?.id : undefined;
+  const nextId = at >= 0 ? deck[at + 1]?.id : undefined;
+
+  useEffect(() => setSaved(""), [id]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const target =
+        e.key === "ArrowLeft"
+          ? prevId
+          : e.key === "ArrowRight"
+            ? nextId
+            : undefined;
+      if (target) window.location.hash = href({ name: "item", id: target });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [prevId, nextId]);
+
   if (!item) {
     return (
-      <Page title="Not found" back={{ name: 'home' }}>
+      <Page title="Not found" back={{ name: "home" }}>
         <p>That item does not exist.</p>
       </Page>
     );
@@ -25,7 +55,11 @@ export function ItemPage({ id }: { id: string }) {
     return (
       <Page
         title="Pro content"
-        back={item.kind === 'kana' ? { name: 'home' } : { name: 'library', kind: item.kind }}
+        back={
+          item.kind === "kana"
+            ? { name: "home" }
+            : { name: "library", kind: item.kind }
+        }
       >
         <Locked what="This item" />
       </Page>
@@ -36,18 +70,21 @@ export function ItemPage({ id }: { id: string }) {
   const kanji = KANJI.find((k) => k.id === id);
   const unit = item.unit ? unitById(item.unit) : undefined;
   const back =
-    item.kind === 'kana'
-      ? ({ name: 'kana', script: id.startsWith('k:') ? 'katakana' : 'hiragana' } as const)
-      : ({ name: 'library', kind: item.kind } as const);
-  const canSay = item.kind === 'phrase' || item.kind === 'vocab';
+    item.kind === "kana"
+      ? ({
+          name: "kana",
+          script: id.startsWith("k:") ? "katakana" : "hiragana",
+        } as const)
+      : ({ name: "library", kind: item.kind } as const);
+  const canSay = item.kind === "phrase" || item.kind === "vocab";
 
   const onRate = (grade: Grade) => {
     review(id, grade);
     // Read the new state through the same pure function the store used.
     setSaved(
       grade === 0
-        ? 'Saved. It will come back in 10 minutes.'
-        : 'Saved. It is in your review queue.',
+        ? "Saved. It will come back in 10 minutes."
+        : "Saved. It is in your review queue.",
     );
   };
   const state = data.srs[id];
@@ -55,15 +92,16 @@ export function ItemPage({ id }: { id: string }) {
   return (
     <Page
       title={item.meaning}
-      kicker={unit ? `${unit.title} · ${unit.titleJp}` : 'Kana'}
+      kicker={unit ? `${unit.title} · ${unit.titleJp}` : "Kana"}
       back={back}
     >
       <article className="card detail">
-        {phrase && (
-          <p>
-            <span className="pill">{phrase.register}</span>
-          </p>
-        )}
+        <p className="row">
+          <span className={`status-pill m${strength(state)}`}>
+            {MASTERY_LABELS[strength(state)]}
+          </span>
+          {phrase && <span className="pill">{phrase.register}</span>}
+        </p>
         <p className="big jp" lang="ja">
           {item.front}
         </p>
@@ -81,11 +119,11 @@ export function ItemPage({ id }: { id: string }) {
           <dl className="readings">
             <div>
               <dt>On’yomi</dt>
-              <dd className="jp">{kanji.onyomi.join('、') || '—'}</dd>
+              <dd className="jp">{kanji.onyomi.join("、") || "—"}</dd>
             </div>
             <div>
               <dt>Kun’yomi</dt>
-              <dd className="jp">{kanji.kunyomi.join('、') || '—'}</dd>
+              <dd className="jp">{kanji.kunyomi.join("、") || "—"}</dd>
             </div>
             <div>
               <dt>In a word</dt>
@@ -96,7 +134,9 @@ export function ItemPage({ id }: { id: string }) {
           </dl>
         )}
 
-        {item.kind !== 'kanji' && item.kind !== 'kana' && <MoraStrip kana={item.reading} />}
+        {item.kind !== "kanji" && item.kind !== "kana" && (
+          <MoraStrip kana={item.reading} />
+        )}
 
         <Speak text={item.speak} />
         {canSay && <SayPanel target={{ jp: item.front, kana: item.reading }} />}
@@ -107,9 +147,29 @@ export function ItemPage({ id }: { id: string }) {
           {saved ||
             (state
               ? `Next review ${dueIn(state.due, Date.now())}.`
-              : 'Not in your reviews yet. Rate it to add it.')}
+              : "Not in your reviews yet. Rate it to add it.")}
         </p>
       </article>
+
+      <nav className="pager" aria-label="Neighbouring items">
+        {prevId ? (
+          <Link to={{ name: "item", id: prevId }} className="btn">
+            ← Previous
+          </Link>
+        ) : (
+          <span />
+        )}
+        <span className="muted small mono">
+          {at + 1} / {deck.length}
+        </span>
+        {nextId ? (
+          <Link to={{ name: "item", id: nextId }} className="btn">
+            Next →
+          </Link>
+        ) : (
+          <span />
+        )}
+      </nav>
     </Page>
   );
 }
